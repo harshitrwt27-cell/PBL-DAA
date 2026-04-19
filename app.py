@@ -1,43 +1,43 @@
 from flask import Flask, render_template, request, jsonify
+from flask_sqlalchemy import SQLAlchemy
 import heapq
 import math
-import sqlite3
 import json
 from datetime import datetime
 import os
 
 app = Flask(__name__)
+GOOGLE_MAPS_API_KEY = os.environ.get('GOOGLE_MAPS_API_KEY', 'AIzaSyALbCCPqlurlk8Std1nDdBHukPK_FV4Kdw')
 
-GOOGLE_MAPS_API_KEY = os.environ.get('GOOGLE_MAPS_API_KEY', 'YOUR_API_KEY')
-print(f"Google Maps API Key: {GOOGLE_MAPS_API_KEY}")  # Debug: Check if set
+# Use DATABASE_URL env var for production-quality DB (MySQL/PostgreSQL), fallback example:
+# mysql+pymysql://username:password@localhost:3306/bookings_db
+# postgresql+psycopg2://username:password@localhost:5432/bookings_db
+app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get(
+    'DATABASE_URL',
+    'sqlite:///bookings.db'
+)
+app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
-DATABASE = 'bookings.db'
+db = SQLAlchemy(app)
 
-def get_db_connection():
-    conn = sqlite3.connect(DATABASE)
-    conn.row_factory = sqlite3.Row
-    return conn
+
+class Booking(db.Model):
+    __tablename__ = 'bookings'
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(255), nullable=True)
+    region = db.Column(db.String(100), nullable=True)
+    start_stop = db.Column(db.String(255), nullable=True)
+    end_stop = db.Column(db.String(255), nullable=True)
+    algorithm = db.Column(db.String(50), nullable=True)
+    distance = db.Column(db.Float, nullable=True)
+    path = db.Column(db.Text, nullable=True)
+    map_link = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
 def init_db():
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS bookings (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT,
-            region TEXT,
-            start_stop TEXT,
-            end_stop TEXT,
-            algorithm TEXT,
-            distance REAL,
-            path TEXT,
-            map_link TEXT,
-            created_at TEXT
-        )
-    ''')
-    conn.commit()
-    conn.close()
+    with app.app_context():
+        db.create_all()
 
 
 init_db()
@@ -520,15 +520,21 @@ def api_book_route():
                 f"&travelmode=transit"
             )
 
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute(
-        'INSERT INTO bookings (name, region, start_stop, end_stop, algorithm, distance, path, map_link, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
-        (name, region, start, end, algorithm, distance, json.dumps(path, ensure_ascii=False), map_link, datetime.utcnow().isoformat())
+    booking = Booking(
+        name=name,
+        region=region,
+        start_stop=start,
+        end_stop=end,
+        algorithm=algorithm,
+        distance=distance,
+        path=json.dumps(path, ensure_ascii=False),
+        map_link=map_link,
+        created_at=datetime.utcnow()
     )
-    conn.commit()
-    booking_id = cursor.lastrowid
-    conn.close()
+
+    db.session.add(booking)
+    db.session.commit()
+    booking_id = booking.id
 
     return jsonify({
         'status': 'success',
